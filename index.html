@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Radial Camera Menu — demo</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    background: #f1efe8;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    padding: 32px 16px;
+    box-sizing: border-box;
+  }
+  .panel {
+    width: 360px;
+    max-width: 90vw;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .row label {
+    font-size: 14px;
+    color: #5f5e5a;
+    white-space: nowrap;
+  }
+  input[type="range"] { flex: 1; }
+  .stat {
+    background: #e7e5dd;
+    border-radius: 10px;
+    padding: 10px 14px;
+    flex: 1;
+  }
+  .stat .l { font-size: 12px; color: #5f5e5a; }
+  .stat .v { font-size: 20px; font-weight: 600; }
+  button {
+    border: 1px solid #b4b2a9;
+    background: #fff;
+    border-radius: 999px;
+    padding: 8px 16px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  button:hover { background: #f1efe8; }
+  #stage { position: relative; margin: 0 auto; }
+</style>
+</head>
+<body>
+
+<div class="panel">
+  <div class="row">
+    <label for="camCount">Камер</label>
+    <input type="range" id="camCount" min="1" max="57" value="15" step="1">
+    <span id="camCountOut" style="font-weight:600; min-width:28px; text-align:right;">15</span>
+  </div>
+  <div class="row">
+    <div class="stat">
+      <div class="l">Волн</div>
+      <div class="v" id="wavesOut">2</div>
+    </div>
+    <div class="stat">
+      <div class="l">По кольцам, изнутри наружу</div>
+      <div class="v" id="ringsOut">6 + 9</div>
+    </div>
+  </div>
+
+</div>
+
+<div id="stage"></div>
+
+<button id="shuffleBtn">Перемешать статусы</button>
+
+<script>
+const HUB_RADIUS = 70;
+const GAP_TO_FIRST = 40;
+const RADIAL_STEP = 70;
+const TILE_SIZE = 42;
+const TILE_SPACING = 58;
+const TRACK_PADDING = 18;
+
+const STATUS_COLORS = {
+  online:    { fill: "#0F6E56", shadow: "0 3px 6px rgba(0,0,0,0.3)" },
+  recording: { fill: "#854F0B", shadow: "0 6px 16px rgba(0,0,0,0.45)" },
+  alert:     { fill: "#791F1F", shadow: "0 6px 16px rgba(0,0,0,0.45)" },
+  offline:   { fill: "#444441", shadow: "0 3px 6px rgba(0,0,0,0.3)" }
+};
+const STATUS_KEYS = Object.keys(STATUS_COLORS);
+const STATUS_WEIGHTS = [0.55, 0.2, 0.1, 0.15];
+
+function pickStatus() {
+  const r = Math.random();
+  let acc = 0;
+  for (let i = 0; i < STATUS_KEYS.length; i++) {
+    acc += STATUS_WEIGHTS[i];
+    if (r <= acc) return STATUS_KEYS[i];
+  }
+  return "online";
+}
+
+function computeRings(n) {
+  if (n <= 0) return [];
+  const raw = [];
+  let radius = HUB_RADIUS + GAP_TO_FIRST;
+  let totalCap = 0;
+  while (totalCap < n) {
+    const cap = Math.max(1, Math.floor((2 * Math.PI * radius) / TILE_SPACING));
+    raw.push({ radius, cap });
+    totalCap += cap;
+    radius += RADIAL_STEP;
+  }
+  const counts = raw.map(r => Math.round((n * r.cap) / totalCap));
+  let diff = n - counts.reduce((a, b) => a + b, 0);
+  let idx = counts.length - 1, guard = 0;
+  while (diff !== 0 && guard < 1000) {
+    if (diff > 0) { counts[idx]++; diff--; }
+    else if (counts[idx] > 0) { counts[idx]--; diff++; }
+    idx = (idx - 1 + counts.length) % counts.length;
+    guard++;
+  }
+  return raw.map((r, i) => ({ radius: r.radius, count: counts[i] }));
+}
+
+let statuses = [];
+
+function cameraIconSvg(color) {
+  return '<svg width="20" height="14" viewBox="0 0 20 14" fill="none">' +
+    '<rect x="0.5" y="0.5" width="13" height="13" rx="2.5" fill="' + color + '"/>' +
+    '<path d="M13.5 5.2 18 2.7v8.6l-4.5-2.5Z" fill="' + color + '"/></svg>';
+}
+
+function render() {
+  const n = parseInt(document.getElementById("camCount").value, 10);
+  document.getElementById("camCountOut").textContent = n;
+
+  if (statuses.length !== n) {
+    statuses = Array.from({ length: n }, () => pickStatus());
+  }
+
+  const rings = computeRings(n);
+  document.getElementById("wavesOut").textContent = rings.length;
+  document.getElementById("ringsOut").textContent = rings.map(r => r.count).join(" + ");
+
+  const lastRadius = rings.length ? rings[rings.length - 1].radius : HUB_RADIUS;
+  const outerRadius = lastRadius + TILE_SIZE / 2 + TRACK_PADDING;
+  const size = Math.ceil(outerRadius * 2);
+  const center = size / 2;
+
+  const stage = document.getElementById("stage");
+  stage.style.width = size + "px";
+  stage.style.height = size + "px";
+  stage.innerHTML = "";
+
+  const track = document.createElement("div");
+  track.style.position = "absolute";
+  track.style.left = (center - outerRadius) + "px";
+  track.style.top = (center - outerRadius) + "px";
+  track.style.width = (outerRadius * 2) + "px";
+  track.style.height = (outerRadius * 2) + "px";
+  track.style.borderRadius = "50%";
+  track.style.background = "#1E2230";
+  stage.appendChild(track);
+
+  let cursor = 0;
+  rings.forEach(ring => {
+    for (let i = 0; i < ring.count; i++) {
+      const angle = (-90 + i * (360 / ring.count)) * (Math.PI / 180);
+      const x = center + ring.radius * Math.cos(angle);
+      const y = center + ring.radius * Math.sin(angle);
+      const status = statuses[cursor] || "online";
+      const colors = STATUS_COLORS[status];
+
+      const tile = document.createElement("button");
+      tile.title = "camera-" + (cursor + 1) + " · " + status;
+      tile.style.position = "absolute";
+      tile.style.left = (x - TILE_SIZE / 2) + "px";
+      tile.style.top = (y - TILE_SIZE / 2) + "px";
+      tile.style.width = TILE_SIZE + "px";
+      tile.style.height = TILE_SIZE + "px";
+      tile.style.borderRadius = "12px";
+      tile.style.border = "1px solid rgba(255,255,255,0.18)";
+      tile.style.background = colors.fill;
+      tile.style.boxShadow = colors.shadow;
+      tile.style.display = "flex";
+      tile.style.alignItems = "center";
+      tile.style.justifyContent = "center";
+      tile.style.cursor = "pointer";
+      tile.style.padding = "0";
+      tile.innerHTML = cameraIconSvg("#ffffff");
+      tile.addEventListener("mouseenter", () => tile.style.transform = "scale(1.08)");
+      tile.addEventListener("mouseleave", () => tile.style.transform = "scale(1)");
+      stage.appendChild(tile);
+      cursor++;
+    }
+  });
+
+  const hub = document.createElement("button");
+  hub.style.position = "absolute";
+  hub.style.left = (center - HUB_RADIUS) + "px";
+  hub.style.top = (center - HUB_RADIUS) + "px";
+  hub.style.width = (HUB_RADIUS * 2) + "px";
+  hub.style.height = (HUB_RADIUS * 2) + "px";
+  hub.style.borderRadius = "50%";
+  hub.style.background = "#1E2230";
+  hub.style.border = "1px solid rgba(255,255,255,0.12)";
+  hub.style.display = "flex";
+  hub.style.alignItems = "center";
+  hub.style.justifyContent = "center";
+  hub.style.cursor = "pointer";
+  hub.title = "Закрыть меню";
+  hub.innerHTML = '<svg width="20" height="20" viewBox="0 0 20 20"><path d="M4 4l12 12M16 4L4 16" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>';
+  stage.appendChild(hub);
+}
+
+document.getElementById("camCount").addEventListener("input", () => { statuses = []; render(); });
+document.getElementById("shuffleBtn").addEventListener("click", () => { statuses = []; render(); });
+render();
+</script>
+
+</body>
+</html>
